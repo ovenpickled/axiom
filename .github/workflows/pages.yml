@@ -36,6 +36,11 @@ jobs:
         run: |
           sed -i "s/v[0-9]\+\.[0-9]\+\.[0-9]\+/${{ steps.version.outputs.VERSION }}/g" docs/index.html
 
+      - name: Update sitemap lastmod
+        run: |
+          TODAY=$(date +%Y-%m-%d)
+          sed -i "s|<lastmod>.*</lastmod>|<lastmod>$TODAY</lastmod>|" docs/sitemap.xml
+
       - name: Setup Pages
         uses: actions/configure-pages@v4
 
@@ -43,11 +48,6 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs/
-
-      - name: Update sitemap lastmod
-        run: |
-          TODAY=$(date +%Y-%m-%d)
-          sed -i "s|<lastmod>.*</lastmod>|<lastmod>$TODAY</lastmod>|" docs/sitemap.xml
 
       - name: Deploy to GitHub Pages
         id: deployment

@@ -155,3 +155,98 @@ jobs:
             artifacts/axiom-linux-aarch64/axiom-linux-aarch64
             artifacts/axiom-macos-x86_64/axiom-macos-x86_64
             artifacts/axiom-macos-aarch64/axiom-macos-aarch64
+
+  update-homebrew:
+    name: Update Homebrew formula
+    needs: release
+    runs-on: ubuntu-latest
+ 
+    steps:
+      - name: Get version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+ 
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+ 
+      - name: Compute SHA256 hashes
+        id: hashes
+        run: |
+          echo "SHA_MACOS_ARM=$(sha256sum artifacts/axiom-macos-aarch64/axiom-macos-aarch64 | awk '{print $1}')" >> $GITHUB_OUTPUT
+          echo "SHA_MACOS_X86=$(sha256sum artifacts/axiom-macos-x86_64/axiom-macos-x86_64   | awk '{print $1}')" >> $GITHUB_OUTPUT
+          echo "SHA_LINUX_ARM=$(sha256sum artifacts/axiom-linux-aarch64/axiom-linux-aarch64 | awk '{print $1}')" >> $GITHUB_OUTPUT
+          echo "SHA_LINUX_X86=$(sha256sum artifacts/axiom-linux-x86_64/axiom-linux-x86_64   | awk '{print $1}')" >> $GITHUB_OUTPUT
+ 
+      - name: Checkout tap repo
+        uses: actions/checkout@v4
+        with:
+          repository: ovenpickled/homebrew-axiom
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-axiom
+ 
+      - name: Update formula
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          SHA_MACOS_ARM: ${{ steps.hashes.outputs.SHA_MACOS_ARM }}
+          SHA_MACOS_X86: ${{ steps.hashes.outputs.SHA_MACOS_X86 }}
+          SHA_LINUX_ARM: ${{ steps.hashes.outputs.SHA_LINUX_ARM }}
+          SHA_LINUX_X86: ${{ steps.hashes.outputs.SHA_LINUX_X86 }}
+        run: |
+          python3 - <<'EOF'
+          import re, os
+ 
+          formula_path = "homebrew-axiom/Formula/axiom.rb"
+          with open(formula_path) as f:
+              content = f.read()
+ 
+          version = os.environ["VERSION"]
+          hashes = {
+              "macos-aarch64": os.environ["SHA_MACOS_ARM"],
+              "macos-x86_64":  os.environ["SHA_MACOS_X86"],
+              "linux-aarch64": os.environ["SHA_LINUX_ARM"],
+              "linux-x86_64":  os.environ["SHA_LINUX_X86"],
+          }
+ 
+          # Update version string
+          content = re.sub(
+              r'version "\d+\.\d+\.\d+"',
+              f'version "{version}"',
+              content
+          )
+ 
+          # For each platform: update the version in its URL, then update
+          # the sha256 on the line immediately following that URL
+          for platform, sha in hashes.items():
+              # Bump version in URL
+              content = re.sub(
+                  rf'(url "https://github\.com/ovenpickled/axiom/releases/download/v)'
+                  rf'\d+\.\d+\.\d+(/axiom-{re.escape(platform)}")',
+                  rf'\g<1>{version}\g<2>',
+                  content
+              )
+              # Replace the sha256 that sits directly under this platform's URL
+              content = re.sub(
+                  rf'(url "https://github\.com/ovenpickled/axiom/releases/download/v'
+                  rf'{re.escape(version)}/axiom-{re.escape(platform)}"\n\s+sha256 ")[0-9a-f]+"',
+                  rf'\g<1>{sha}"',
+                  content
+              )
+ 
+          with open(formula_path, "w") as f:
+              f.write(content)
+ 
+          print(f"Formula updated to v{version}")
+          for platform, sha in hashes.items():
+              print(f"  {platform}: {sha[:16]}...")
+          EOF
+ 
+      - name: Commit and push
+        run: |
+          cd homebrew-axiom
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/axiom.rb
+          git commit -m "chore: update axiom formula to v${{ steps.version.outputs.VERSION }}"
+          git push
